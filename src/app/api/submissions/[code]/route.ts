@@ -10,13 +10,12 @@ function getAdminClient() {
   return createClient(url, key)
 }
 
-// ── GET /api/submissions/[code] ───────────────────────────────────────────────
-
 export async function GET(
   _req: NextRequest,
-  { params }: { params: { code: string } },
+  { params }: { params: Promise<{ code: string }> },
 ) {
-  const code = params.code?.toUpperCase()
+  const { code: rawCode } = await params
+  const code = rawCode?.toUpperCase()
   if (!code) return NextResponse.json({ error: 'No code provided.' }, { status: 400 })
 
   try {
@@ -28,32 +27,31 @@ export async function GET(
       .maybeSingle()
 
     if (error) throw error
-    if (!data)  return NextResponse.json({ error: 'Code not found.' }, { status: 404 })
+    if (!data) return NextResponse.json({ error: 'Code not found.' }, { status: 404 })
     return NextResponse.json({ submission: data })
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Error' }, { status: 500 })
   }
 }
 
-// ── PATCH /api/submissions/[code] ─────────────────────────────────────────────
-
 const UpdateSchema = z.object({
-  status:        z.enum(['waiting', 'scheduled', 'resolved']),
-  hearing_date:  z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  status:         z.enum(['waiting', 'scheduled', 'resolved']),
+  hearing_date:   z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
   hearing_format: z.enum(['video', 'phone', 'in-person']).optional().nullable(),
-  outcome:       z.enum(['in-favor', 'against', 'settled']).optional().nullable(),
+  outcome:        z.enum(['in-favor', 'against', 'settled']).optional().nullable(),
 })
 
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: { code: string } },
+  { params }: { params: Promise<{ code: string }> },
 ) {
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? 'unknown'
   if (!rateLimit(`ltb-update:${ip}`, 10, 3_600_000)) {
     return NextResponse.json({ error: 'Too many requests. Please wait.' }, { status: 429 })
   }
 
-  const code = params.code?.toUpperCase()
+  const { code: rawCode } = await params
+  const code = rawCode?.toUpperCase()
   if (!code) return NextResponse.json({ error: 'No code provided.' }, { status: 400 })
 
   let body: unknown
@@ -71,7 +69,6 @@ export async function PATCH(
   try {
     const sb = getAdminClient()
 
-    // Verify the code exists first
     const { data: existing } = await sb
       .from('ltb_submissions')
       .select('id, filed_date')
@@ -80,7 +77,6 @@ export async function PATCH(
 
     if (!existing) return NextResponse.json({ error: 'Code not found.' }, { status: 404 })
 
-    // Validate hearing date is after filed date
     if (parsed.data.hearing_date && parsed.data.hearing_date < existing.filed_date) {
       return NextResponse.json({ error: 'Hearing date cannot be before filing date.' }, { status: 422 })
     }
